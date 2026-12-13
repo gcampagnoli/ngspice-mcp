@@ -88,18 +88,24 @@ girare il server con un utente senza privilegi quando possibile.
 
 ## Con mcp-proxy-server
 
-mcp-proxy-server include il servizio `ngspice` (`/etc/mcp-proxy-server/mcp-available.d/ngspice.json`):
+L'installazione aggiunge il servizio `ngspice` a mcp-proxy-server
+(`/etc/mcp-proxy-server/mcp-available.d/ngspice.json`, generato da
+[etc/ngspice.json.in](etc/ngspice.json.in) con il percorso dell'eseguibile installato):
 
 ```json
 {
   "mcpServers": {
     "ngspice": {
-      "command": "ngspice-mcp",
+      "command": "/usr/bin/ngspice-mcp",
       "args": ["--root", "/var/lib/mcp-proxy-server/uploads"]
     }
   }
 }
 ```
+
+Le cartelle si cambiano con `-DNGSPICE_MCP_PROXY_CONFDIR=…` e
+`-DNGSPICE_MCP_PROXY_UPLOAD_DIR=…`; `-DNGSPICE_MCP_PROXY_SERVICE=OFF` non installa il servizio.
+Per abilitarlo:
 
 ```sh
 mcp-proxy-services enable ngspice

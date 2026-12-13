@@ -47,6 +47,21 @@ endif()
 install(TARGETS ngspice-mcp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES README.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
 
+# Service definition for mcp-proxy-server: installed in its mcp-available.d, enabled with
+# "mcp-proxy-services enable ngspice". It runs the installed executable, and simulate_file
+# accepts the files the clients upload (proxy__upload).
+option(NGSPICE_MCP_PROXY_SERVICE "Install the ngspice service of mcp-proxy-server" ON)
+set(NGSPICE_MCP_PROXY_CONFDIR "${CMAKE_INSTALL_FULL_SYSCONFDIR}/mcp-proxy-server" CACHE PATH
+    "Configuration directory of mcp-proxy-server")
+set(NGSPICE_MCP_PROXY_UPLOAD_DIR "${CMAKE_INSTALL_FULL_LOCALSTATEDIR}/lib/mcp-proxy-server/uploads" CACHE PATH
+    "Upload directory of mcp-proxy-server (--root of the service)")
+if(NGSPICE_MCP_PROXY_SERVICE)
+    set(NGSPICE_MCP_BINARY "${CMAKE_INSTALL_FULL_BINDIR}/ngspice-mcp")
+    configure_file(etc/ngspice.json.in ${CMAKE_CURRENT_BINARY_DIR}/ngspice.json @ONLY)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/ngspice.json
+            DESTINATION ${NGSPICE_MCP_PROXY_CONFDIR}/mcp-available.d)
+endif()
+
 if(NGSPICE_MCP_BUILD_TESTS)
     enable_testing()
     find_package(Python3 COMPONENTS Interpreter)

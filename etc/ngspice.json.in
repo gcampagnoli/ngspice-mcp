@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ngspice": {
+      "command": "@NGSPICE_MCP_BINARY@",
+      "args": ["--root", "@NGSPICE_MCP_PROXY_UPLOAD_DIR@"]
+    }
+  }
+}
