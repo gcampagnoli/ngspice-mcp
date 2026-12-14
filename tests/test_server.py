@@ -12,7 +12,9 @@ import shutil
 import stat
 import subprocess
 import sys
+import signal
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 failures = 0
@@ -54,6 +56,58 @@ class Client:
     def close(self):
         self.p.stdin.close()
         self.p.wait(timeout=10)
+
+
+def closing_tests(server, work):
+    """SIGTERM while ngspice runs: the server kills it, removes its temporary directory and leaves at once."""
+    wrapper = os.path.join(work, "ngspice")
+    tmp = os.path.join(work, "closing-tmp")
+    os.makedirs(tmp)
+    pidfile = os.path.join(work, "ngspice.pid")
+    env = dict(os.environ, FAKE_NGSPICE_PIDFILE=pidfile, TMPDIR=tmp)
+    p = subprocess.Popen([server, "--ngspice", wrapper], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                         env=env)
+    msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+           "params": {"name": "simulate", "arguments": {"netlist": "slow\nSLEEP\n.tran 1 2\n", "timeout_s": 30}}}
+    p.stdin.write(json.dumps(msg) + "\n")
+    p.stdin.flush()
+    deadline = time.time() + 15
+    while not (os.path.exists(pidfile) and os.path.getsize(pidfile) > 0) and time.time() < deadline:
+        time.sleep(0.05)
+    check(os.path.exists(pidfile), "closing: ngspice is running")
+    child = int(open(pidfile).read()) if os.path.exists(pidfile) and os.path.getsize(pidfile) > 0 else 0
+    t0 = time.time()
+    p.send_signal(signal.SIGTERM)
+    try:
+        rc = p.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        rc = None
+    took = time.time() - t0
+    check(rc == 128 + signal.SIGTERM, f"closing: SIGTERM ends the server (exit code {rc})")
+    check(took < 3, f"closing: it left in {took:.2f} s while ngspice was running")
+    gone = True
+    if child:
+        try:
+            os.kill(child, 0)
+            gone = False
+        except ProcessLookupError:
+            pass
+    check(child and gone, "closing: the ngspice that was running is gone")
+    check(os.listdir(tmp) == [], f"closing: no temporary directory left ({os.listdir(tmp)})")
+
+    # Idle: SIGINT ends the server at once.
+    p = subprocess.Popen([server, "--ngspice", wrapper], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                         env=env)
+    time.sleep(0.3)
+    t0 = time.time()
+    p.send_signal(signal.SIGINT)
+    try:
+        rc = p.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        rc = None
+    check(rc == 128 + signal.SIGINT and time.time() - t0 < 3, f"closing: SIGINT ends an idle server (exit code {rc})")
 
 
 def fake_tests(server, work):
@@ -230,6 +284,7 @@ def main():
     work = tempfile.mkdtemp(prefix="ngspice-mcp-test.")
     try:
         fake_tests(server, work)
+        closing_tests(server, work)
         ngspice = shutil.which("ngspice")
         if ngspice:
             real_tests(server, ngspice, work)

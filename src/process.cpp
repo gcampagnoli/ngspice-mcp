@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Giovanni Campagnoli
 #include "process.hpp"
 
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
@@ -18,6 +19,22 @@
 
 namespace ngmcp {
 
+namespace {
+std::atomic<bool> g_stop{false};
+std::atomic<pid_t> g_child{0};  // the process being waited for
+}  // namespace
+
+void request_stop() noexcept {
+    g_stop = true;
+    const pid_t pid = g_child.load();
+    if (pid > 0) {
+        kill(-pid, SIGKILL);
+        kill(pid, SIGKILL);
+    }
+}
+
+bool stop_requested() noexcept { return g_stop.load(); }
+
 ProcessResult run_process(const std::vector<std::string>& argv,
                           const std::filesystem::path& cwd,
                           int timeout_ms,
@@ -25,6 +42,11 @@ ProcessResult run_process(const std::vector<std::string>& argv,
     ProcessResult r;
     if (argv.empty()) {
         r.error = "empty command";
+        return r;
+    }
+    if (stop_requested()) {
+        r.error = "the server is closing";
+        r.cancelled = true;
         return r;
     }
 
@@ -84,6 +106,7 @@ ProcessResult run_process(const std::vector<std::string>& argv,
     }
 
     setpgid(pid, pid); // also from the parent, to win the race with kill()
+    g_child = pid;
     close(out[1]);
     close(status_pipe[1]);
 
@@ -105,6 +128,12 @@ ProcessResult run_process(const std::vector<std::string>& argv,
     const auto deadline = clock::now() + std::chrono::milliseconds(timeout_ms);
     char buf[65536];
     for (;;) {
+        if (stop_requested()) {
+            r.cancelled = true;
+            kill(-pid, SIGKILL);
+            kill(pid, SIGKILL);
+            break;
+        }
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - clock::now()).count();
         if (left <= 0) {
             r.timed_out = true;
@@ -131,8 +160,23 @@ ProcessResult run_process(const std::vector<std::string>& argv,
     }
     close(out[0]);
 
+    // From here on this thread alone kills it: the process id stays ours until it is reaped below, so a
+    // signal handler could never hit a stranger.
+    g_child = 0;
     int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    for (;;) {
+        const pid_t w = waitpid(pid, &status, WNOHANG);
+        if (w == pid) break;
+        if (w < 0 && errno != EINTR) break;
+        if (stop_requested()) {
+            r.cancelled = true;
+            kill(-pid, SIGKILL);
+            kill(pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+            }
+            break;
+        }
+        usleep(5000);
     }
     // Leftover processes of the group (if ngspice spawned any).
     kill(-pid, SIGKILL);

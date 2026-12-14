@@ -525,7 +525,8 @@ json Server::run(const std::string& netlist, const fs::path& netlist_path, const
                     (control || !plots.empty());
 
     out["ok"] = ok;
-    if (pr.timed_out) out["error"] = "ngspice killed after " + std::to_string(opt.timeout_s) + " s (timeout_s)";
+    if (pr.cancelled) out["error"] = "interrupted: the server is closing";
+    else if (pr.timed_out) out["error"] = "ngspice killed after " + std::to_string(opt.timeout_s) + " s (timeout_s)";
     else if (!pr.exited) out["error"] = "ngspice died with signal " + std::to_string(pr.signal);
     else if (pr.exit_code != 0) out["error"] = "ngspice exited with status " + std::to_string(pr.exit_code);
     else if (!control && plots.empty()) out["error"] = "no results: does the netlist have an analysis (.op, .tran, .ac, ...)?";

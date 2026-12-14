@@ -10,10 +10,37 @@
 #include <iostream>
 #include <string>
 
+#include <unistd.h>
+
+#include "process.hpp"
 #include "server.hpp"
 #include "version.hpp"
 
 namespace {
+
+// Closing: the handler kills the ngspice that is running; when the server is busy the main loop
+// then unwinds (temporary directories removed), when it is idle there is nothing to clean up.
+volatile std::sig_atomic_t g_busy = 0;
+volatile std::sig_atomic_t g_signal = 0;
+
+extern "C" void on_signal(int sig) {
+    g_signal = sig;
+    ngmcp::request_stop();
+    if (!g_busy) _exit(128 + sig);
+}
+
+void install_signal_handlers() {
+    struct sigaction sa;
+    std::memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_signal;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;  // no SA_RESTART: poll() and read() return at once
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGTERM, &sa, nullptr);
+    struct sigaction old;
+    if (sigaction(SIGHUP, nullptr, &old) == 0 && old.sa_handler != SIG_IGN)  // not under nohup
+        sigaction(SIGHUP, &sa, nullptr);
+}
 
 void usage(std::ostream& os) {
     os << "usage: ngspice-mcp [options]\n"
@@ -47,6 +74,7 @@ int to_int(const char* opt, const char* v) {
 
 int main(int argc, char** argv) {
     std::signal(SIGPIPE, SIG_IGN);
+    install_signal_handlers();
     std::ios::sync_with_stdio(false);
 
     ngmcp::Config cfg;
@@ -86,7 +114,7 @@ int main(int argc, char** argv) {
 
     ngmcp::Server server(std::move(cfg));
     std::string line;
-    while (std::getline(std::cin, line)) {
+    while (!ngmcp::stop_requested() && std::getline(std::cin, line)) {
         if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
         ngmcp::json msg;
         try {
@@ -98,8 +126,10 @@ int main(int argc, char** argv) {
             std::cout << err.dump() << "\n" << std::flush;
             continue;
         }
-        if (auto resp = server.handle(msg))
-            std::cout << resp->dump(-1, ' ', false, ngmcp::json::error_handler_t::replace) << "\n" << std::flush;
+        g_busy = 1;
+        const auto resp = server.handle(msg);
+        g_busy = 0;
+        if (resp) std::cout << resp->dump(-1, ' ', false, ngmcp::json::error_handler_t::replace) << "\n" << std::flush;
     }
-    return 0;
+    return g_signal ? 128 + g_signal : 0;
 }

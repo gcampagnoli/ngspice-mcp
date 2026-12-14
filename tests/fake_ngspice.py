@@ -81,6 +81,10 @@ def main():
     print(f"Circuit: {text.splitlines()[0]}")
     print("Doing analysis at TEMP = 27.000000 and TNOM = 27.000000")
     if "SLEEP" in text:
+        pidfile = os.environ.get("FAKE_NGSPICE_PIDFILE")
+        if pidfile:  # lets a test see whether this process is still there
+            with open(pidfile, "w") as f:
+                f.write(str(os.getpid()))
         time.sleep(60)
     if "FAIL" in text:
         print("Error: unknown subckt: xfoo")

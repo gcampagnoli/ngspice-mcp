@@ -72,6 +72,10 @@ ngspice-mcp [--ngspice PATH] [--root DIR]... [--include-dir DIR]...
 | `--max-points N`  | punti per vettore di default (500) |
 | `--allow-unsafe`  | disattiva i controlli sui netlist: solo con client fidati |
 
+Alla chiusura (`SIGINT`, `SIGTERM`, `SIGHUP`, o stdin chiuso tra due richieste) il server termina
+l'ngspice in corso, rimuove la cartella temporanea ed esce (codice 128 + segnale). mcp-proxy-server lo
+chiude così: prima lo stdin, poi `SIGTERM`.
+
 ## Sicurezza
 
 I netlist arrivano dai client, anche remoti, e ngspice dai blocchi `.control` può leggere e
