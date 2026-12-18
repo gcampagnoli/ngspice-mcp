@@ -18,6 +18,9 @@ using json = nlohmann::json;
 struct Config {
     std::string ngspice = "ngspice";                   // executable, looked up in PATH
     std::vector<std::filesystem::path> roots;          // where simulate_file finds netlists
+    // mcp-proxy-server.json: its upload_dir (the shared folder of the proxy) is a root too,
+    // read again at every call so that it follows changes of the proxy configuration.
+    std::filesystem::path proxy_config;
     std::vector<std::filesystem::path> include_dirs;   // extra directories netlists may read
     bool unsafe = false;                               // skip the netlist checks
     int default_timeout_s = 60;
@@ -55,10 +58,17 @@ private:
              const std::filesystem::path& netlist_path,
              const std::filesystem::path& cwd,
              const std::filesystem::path& raw_path,
-             const Options& opt);
+             const Options& opt,
+             const std::vector<std::filesystem::path>& outputs = {},
+             const std::filesystem::path& private_dir = {});
+
+    // Reads the proxy configuration (if any) and sets roots_ and policy_.allowed_dirs.
+    void refresh_roots();
 
     Config cfg_;
     PathPolicy policy_;
+    std::vector<std::filesystem::path> roots_;  // cfg_.roots + the proxy's upload_dir
+    std::string proxy_error_;                   // why the proxy configuration gave no root
 };
 
 } // namespace ngmcp

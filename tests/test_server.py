@@ -231,6 +231,66 @@ def fake_tests(server, work):
     check(err and "disabled" in r["error"], "simulate_file disabled without --root")
     c.close()
 
+    proxy_tests(server, wrapper, work)
+
+
+def proxy_tests(server, wrapper, work):
+    """--proxy-config: the proxy's upload_dir (shared folder) is a root, followed live."""
+    etc = os.path.join(work, "etc")
+    shared = os.path.join(work, "srv", "files")
+    other = os.path.join(work, "srv", "other")
+    for d in (etc, os.path.join(shared, "deck", "sim"), os.path.join(shared, "deck", "lib"), other):
+        os.makedirs(d, exist_ok=True)
+    conf = os.path.join(etc, "mcp-proxy-server.json")
+
+    def write_conf(upload_dir):
+        with open(conf, "w") as f:
+            f.write('{\n  // comments are allowed, as in the real file\n'
+                    f'  "listen": {{ "port": 8765 }},\n  "upload_dir": "{upload_dir}"\n}}\n')
+
+    with open(os.path.join(shared, "rc.cir"), "w") as f:
+        f.write("rc\nR1 in out 1k\nC1 out 0 1u\nV1 in 0 1\n.tran 1u 5m\n")
+    with open(os.path.join(shared, "deck", "lib", "parts.lib"), "w") as f:
+        f.write("R9 a 0 1k\n")
+    with open(os.path.join(shared, "deck", "sim", "ch1.cir"), "w") as f:
+        f.write("ch1\n.include ../lib/parts.lib\n.tran 1u 5m\n")
+    with open(os.path.join(other, "x.cir"), "w") as f:
+        f.write("x\n.tran 1u 5m\n")
+
+    write_conf("../srv/files")  # relative: resolved against the directory of the file
+    c = Client([server, "--ngspice", wrapper, "--proxy-config", conf])
+    c.request("initialize", {"protocolVersion": "2025-06-18"})
+    info, _ = c.call("ngspice_info", {})
+    check(info["roots"] == [os.path.realpath(shared)] and "roots_error" not in info,
+          "proxy: upload_dir (relative, file with comments) is the root")
+    r, err = c.call("simulate_file", {"path": "rc.cir"})
+    check(not err and r["ok"], "proxy: rc.cir at the top of the shared folder")
+    r, err = c.call("simulate_file", {"path": os.path.join(shared, "rc.cir")})
+    check(not err, "proxy: absolute path in the shared folder")
+    r, err = c.call("simulate_file", {"path": "deck/sim/ch1.cir"})
+    check(not err and r["ok"], "proxy: deck including ../lib inside the shared folder")
+    with open(os.path.join(shared, "deck", "sim", "ch2.cir"), "w") as f:
+        f.write("ch2\n.include ../lib/parts.lib\n.control\ntran 1u 5m\nwrdata ../csv/raw/ch2.txt v(out)\n.endc\n")
+    r, err = c.call("simulate_file", {"path": "deck/sim/ch2.cir"})
+    out_txt = os.path.join(os.path.realpath(shared), "deck", "csv", "raw", "ch2.txt")
+    check(not err and r.get("written_files") == [out_txt] and os.path.exists(out_txt),
+          "proxy: wrdata to ../csv/raw creates the directory and lists the file")
+    r, err = c.call("simulate", {"netlist": f"t\n.include {shared}/deck/lib/parts.lib\n.tran 1u 5m\n"})
+    check(not err, "proxy: simulate may .include from the shared folder")
+    r, err = c.call("simulate_file", {"path": "nope.cir"})
+    check(err and "roots:" in r["error"], "proxy: missing file names the roots")
+
+    write_conf(other)  # the proxy configuration changes while the server runs
+    r, err = c.call("simulate_file", {"path": "x.cir"})
+    check(not err, "proxy: a new upload_dir is followed without restart")
+    r, err = c.call("simulate_file", {"path": os.path.join(shared, "rc.cir")})
+    check(err and "outside" in r["error"], "proxy: the old upload_dir is no longer a root")
+
+    os.remove(conf)
+    r, err = c.call("simulate_file", {"path": "x.cir"})
+    check(err and "proxy configuration" in r["error"], "proxy: unreadable configuration reported")
+    c.close()
+
 
 def real_tests(server, ngspice, work):
     print(f"-- real ngspice: {ngspice}")

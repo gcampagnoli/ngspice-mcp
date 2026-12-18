@@ -38,6 +38,8 @@ delle `.meas` e righe `nome = valore`), `errors` e `warnings` dall'output di ngs
 
 Un netlist con un blocco `.control` esegue quel blocco al posto delle analisi `.tran`/`.ac`...:
 i rawfile che scrive nella cartella di lavoro (`write risultati.raw`) vengono letti e restituiti.
+Gli altri file che scrive (`wrdata ../csv/raw/ch1.txt`, `write`, redirezioni `>`) compaiono in
+`written_files`; le loro cartelle vengono create se mancano (sempre dentro le cartelle permesse).
 
 ## Compilazione
 
@@ -65,7 +67,8 @@ ngspice-mcp [--ngspice PATH] [--root DIR]... [--include-dir DIR]...
 | Opzione           | Significato |
 |-------------------|-------------|
 | `--ngspice PATH`  | eseguibile di ngspice (default `ngspice` dal `PATH`, o `$NGSPICE_MCP_NGSPICE`) |
-| `--root DIR`      | cartella i cui netlist `simulate_file` può eseguire (ripetibile); senza, `simulate_file` è disabilitato |
+| `--root DIR`      | cartella i cui netlist `simulate_file` può eseguire, e da cui possono leggere (ripetibile); i percorsi relativi di `simulate_file` sono relativi a una radice |
+| `--proxy-config FILE` | `mcp-proxy-server.json`: anche il suo `upload_dir` (la cartella condivisa del proxy) è una radice; il file viene riletto a ogni chiamata, quindi segue i cambi di configurazione del proxy. Senza radici `simulate_file` è disabilitato |
 | `--include-dir DIR` | cartella aggiuntiva da cui i netlist possono leggere (`.include`, `.lib`, `file=`), ad esempio una libreria di modelli |
 | `--timeout S`     | timeout di default (60 s) |
 | `--max-timeout S` | timeout massimo richiedibile da un client (600 s) |
@@ -101,14 +104,18 @@ L'installazione aggiunge il servizio `ngspice` a mcp-proxy-server
   "mcpServers": {
     "ngspice": {
       "command": "/usr/bin/ngspice-mcp",
-      "args": ["--root", "/var/lib/mcp-proxy-server/uploads"]
+      "args": ["--proxy-config", "/etc/mcp-proxy-server/mcp-proxy-server.json"]
     }
   }
 }
 ```
 
-Le cartelle si cambiano con `-DNGSPICE_MCP_PROXY_CONFDIR=…` e
-`-DNGSPICE_MCP_PROXY_UPLOAD_DIR=…`; `-DNGSPICE_MCP_PROXY_SERVICE=OFF` non installa il servizio.
+La radice è quindi la cartella condivisa del proxy (`upload_dir`, default `/srv/mcp/files`),
+la stessa di `proxy__upload`/`proxy__files` e del servizio `filesystem`: `simulate_file` accetta
+`rc.cir` o `progetto/sim/ch1.cir`, e i deck possono includere `../lib/…`. Altre cartelle si
+aggiungono con `--root` o `--include-dir` nel file del servizio.
+La cartella di configurazione si cambia con `-DNGSPICE_MCP_PROXY_CONFDIR=…`;
+`-DNGSPICE_MCP_PROXY_SERVICE=OFF` non installa il servizio.
 Per abilitarlo:
 
 ```sh

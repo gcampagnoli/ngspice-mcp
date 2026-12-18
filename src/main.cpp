@@ -49,7 +49,9 @@ void usage(std::ostream& os) {
           "\n"
           "  --ngspice PATH       ngspice executable (default: ngspice from PATH, or $NGSPICE_MCP_NGSPICE)\n"
           "  --root DIR           directory whose netlists simulate_file may run (repeatable);\n"
-          "                       without any, simulate_file is disabled\n"
+          "                       without any (and without --proxy-config), simulate_file is disabled\n"
+          "  --proxy-config FILE  mcp-proxy-server.json: its upload_dir, the shared folder of the\n"
+          "                       proxy, is a root too (read again at every call)\n"
           "  --include-dir DIR    extra directory netlists may .include from (repeatable)\n"
           "  --timeout S          default simulation timeout in seconds (default 60)\n"
           "  --max-timeout S      largest timeout a client may ask for (default 600)\n"
@@ -91,6 +93,7 @@ int main(int argc, char** argv) {
         };
         if (a == "--ngspice") cfg.ngspice = value();
         else if (a == "--root") cfg.roots.emplace_back(value());
+        else if (a == "--proxy-config") cfg.proxy_config = value();
         else if (a == "--include-dir") cfg.include_dirs.emplace_back(value());
         else if (a == "--timeout") cfg.default_timeout_s = to_int("--timeout", value());
         else if (a == "--max-timeout") cfg.max_timeout_s = to_int("--max-timeout", value());

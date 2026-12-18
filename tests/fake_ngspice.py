@@ -92,6 +92,11 @@ def main():
     fmt = "ascii" if "ASCIIRAW" in text else "binary"
     lower = text.lower()
     if ".control" in lower:
+        for ln in text.splitlines():
+            w = ln.split()
+            if len(w) > 1 and w[0].lower() in ("wrdata", "write") and not w[1].endswith(".raw"):
+                with open(w[1], "w") as f:  # fails like ngspice if the directory is missing
+                    f.write("0 0\n")
         with open("ctl.raw", "wb") as f:
             f.write(tran_plot("ascii", 11))
         print("vmax                =  9.932621e-01 at=  5.000000e-03")

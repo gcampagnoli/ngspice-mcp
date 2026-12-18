@@ -147,9 +147,33 @@ Server::Server(Config cfg) : cfg_(std::move(cfg)) {
         for (auto& d : *list) {
             std::error_code ec;
             d = fs::weakly_canonical(d, ec);
-            policy_.allowed_dirs.push_back(d);
         }
     }
+    refresh_roots();
+}
+
+void Server::refresh_roots() {
+    roots_ = cfg_.roots;
+    proxy_error_.clear();
+    if (!cfg_.proxy_config.empty()) {
+        try {
+            std::ifstream f(cfg_.proxy_config);
+            if (!f) throw std::runtime_error("cannot read " + cfg_.proxy_config.string());
+            // mcp-proxy-server.json allows comments.
+            const json j = json::parse(f, nullptr, true, true);
+            const std::string dir = j.is_object() ? j.value("upload_dir", std::string()) : std::string();
+            if (dir.empty()) throw std::runtime_error("no upload_dir in " + cfg_.proxy_config.string());
+            fs::path p = dir;
+            if (p.is_relative()) p = cfg_.proxy_config.parent_path() / p;  // as the proxy resolves it
+            std::error_code ec;
+            p = fs::weakly_canonical(p, ec);
+            if (std::find(roots_.begin(), roots_.end(), p) == roots_.end()) roots_.push_back(p);
+        } catch (const std::exception& e) {
+            proxy_error_ = std::string("proxy configuration: ") + e.what();
+        }
+    }
+    policy_.allowed_dirs = roots_;
+    policy_.allowed_dirs.insert(policy_.allowed_dirs.end(), cfg_.include_dirs.begin(), cfg_.include_dirs.end());
 }
 
 std::optional<json> Server::handle(const json& msg) {
@@ -226,7 +250,9 @@ json Server::tools() const {
     file_props["save_raw"] = {
         {"type", "boolean"},
         {"description", "Also keep the full-resolution results as NAME.raw next to the netlist "
-                        "(download it, e.g. with proxy__download). Default false."}};
+                        "(download it, e.g. with proxy__download). Default false. Files the netlist's "
+                        ".control block writes (wrdata, write, ...) are listed in written_files; their "
+                        "directories are created when missing."}};
 
     return json::array({
         json{{"name", "ngspice_info"},
@@ -259,10 +285,11 @@ json Server::call_tool(const std::string& name, const json& args) {
 }
 
 json Server::tool_info() {
+    refresh_roots();
     TempDir tmp;
     const auto r = run_process({cfg_.ngspice, "-v"}, tmp.path(), 10000, 65536);
     json roots = json::array(), includes = json::array();
-    for (const auto& d : cfg_.roots) roots.push_back(d.string());
+    for (const auto& d : roots_) roots.push_back(d.string());
     for (const auto& d : cfg_.include_dirs) includes.push_back(d.string());
     json info{
         {"server", std::string("ngspice-mcp ") + NGSPICE_MCP_VERSION},
@@ -275,6 +302,8 @@ json Server::tool_info() {
         {"default_max_points", cfg_.default_max_points},
         {"max_points", cfg_.max_points_limit},
     };
+    if (!cfg_.proxy_config.empty()) info["proxy_config"] = cfg_.proxy_config.string();
+    if (!proxy_error_.empty()) info["roots_error"] = proxy_error_;
     if (!r.started) {
         info["error"] = r.error;
         return result_text(info, true);
@@ -319,6 +348,7 @@ json Server::tool_simulate(const json& args) {
     if (!args.contains("netlist") || !args["netlist"].is_string()) throw ToolError("netlist (string) is required");
     const Options opt = parse_options(args);
     const std::string netlist = with_end(args["netlist"].get<std::string>());
+    refresh_roots();  // the shared folder may be .included from
 
     TempDir tmp;
     const fs::path dir = tmp.path();
@@ -339,17 +369,23 @@ json Server::tool_simulate(const json& args) {
         }
     }
 
-    const std::string why = check_netlist(netlist, policy_, dir);
+    std::vector<fs::path> outputs;
+    const std::string why = check_netlist(netlist, policy_, dir, &outputs);
     if (!why.empty()) throw ToolError("netlist refused: " + why);
     write_file(cir, netlist);
-    json out = run(netlist, cir, dir, dir / "result.raw", opt);
+    // Files written in the temporary directory are gone after the call: only the ones in
+    // the shared folder are reported.
+    json out = run(netlist, cir, dir, dir / "result.raw", opt, outputs, dir);
     return result_text(out, !out.value("ok", false));
 }
 
 json Server::tool_simulate_file(const json& args) {
     if (!args.contains("path") || !args["path"].is_string()) throw ToolError("path (string) is required");
-    if (cfg_.roots.empty() && !cfg_.unsafe)
-        throw ToolError("simulate_file is disabled: the server was started without --root directories");
+    refresh_roots();
+    if (roots_.empty() && !cfg_.unsafe)
+        throw ToolError(proxy_error_.empty()
+                            ? "simulate_file is disabled: the server was started without --root or --proxy-config"
+                            : "simulate_file is disabled: " + proxy_error_);
     const Options opt = parse_options(args);
     const fs::path asked = args["path"].get<std::string>();
 
@@ -358,7 +394,7 @@ json Server::tool_simulate_file(const json& args) {
     if (asked.is_absolute()) {
         file = fs::weakly_canonical(asked, ec);
     } else {
-        for (const auto& r : cfg_.roots) {
+        for (const auto& r : roots_) {
             const fs::path cand = fs::weakly_canonical(r / asked, ec);
             if (!ec && fs::is_regular_file(cand, ec)) {
                 file = cand;
@@ -366,14 +402,20 @@ json Server::tool_simulate_file(const json& args) {
             }
         }
     }
-    if (file.empty() || !fs::is_regular_file(file, ec)) throw ToolError("no such netlist file: " + asked.string());
+    if (file.empty() || !fs::is_regular_file(file, ec)) {
+        std::string where;
+        for (const auto& r : roots_) where += (where.empty() ? "" : ", ") + r.string();
+        throw ToolError("no such netlist file: " + asked.string() + " (roots: " + (where.empty() ? "none" : where) +
+                        (asked.is_absolute() ? "" : "; relative paths are relative to a root") + ")");
+    }
     bool inside = cfg_.unsafe;
-    for (const auto& r : cfg_.roots) inside = inside || path_within(file, r);
+    for (const auto& r : roots_) inside = inside || path_within(file, r);
     if (!inside) throw ToolError("the file " + file.string() + " is outside the allowed roots");
 
     const fs::path dir = file.parent_path();
     const std::string text = read_file(file);
-    const std::string why = check_netlist(text, policy_, dir);
+    std::vector<fs::path> outputs;
+    const std::string why = check_netlist(text, policy_, dir, &outputs);
     if (!why.empty()) throw ToolError("netlist refused: " + why);
 
     TempDir tmp;
@@ -386,16 +428,20 @@ json Server::tool_simulate_file(const json& args) {
         cir = tmp.path() / file.filename();
         write_file(cir, full);
     }
-    json out = run(full, cir, dir, raw, opt);
+    json out = run(full, cir, dir, raw, opt, outputs);
     if (save && fs::exists(raw, ec)) out["raw_file"] = raw.string();
     return result_text(out, !out.value("ok", false));
 }
 
 json Server::run(const std::string& netlist, const fs::path& netlist_path, const fs::path& cwd,
-                 const fs::path& raw_path, const Options& opt) {
+                 const fs::path& raw_path, const Options& opt, const std::vector<fs::path>& outputs,
+                 const fs::path& private_dir) {
     const bool control = has_control_block(netlist);
     std::error_code ec;
     fs::remove(raw_path, ec);
+    // ngspice does not create directories: make the ones the output files go to
+    // (check_netlist already kept them inside the allowed directories).
+    for (const auto& o : outputs) fs::create_directories(o.parent_path(), ec);
 
     // -b batch, -n no .spiceinit (the system spinit with the code models is still read),
     // -r rawfile for the dot analyses. A .control block writes its own files.
@@ -535,6 +581,14 @@ json Server::run(const std::string& netlist, const fs::path& netlist_path, const
     if (control) out["raw_files"] = raw_names;
     out["plots"] = std::move(jplots);
     if (!missing.empty()) out["missing_vectors"] = missing;
+    json written = json::array();
+    const fs::path priv = private_dir.empty() ? fs::path() : fs::weakly_canonical(private_dir, ec);
+    for (const auto& o : outputs) {
+        if (!priv.empty() && path_within(o, priv)) continue;
+        if (!fs::is_regular_file(o, ec) || fs::last_write_time(o, ec) + std::chrono::seconds(2) < start_time) continue;
+        if (std::find(written.begin(), written.end(), o.string()) == written.end()) written.push_back(o.string());
+    }
+    if (!written.empty()) out["written_files"] = std::move(written);
     if (max_points < static_cast<std::size_t>(opt.max_points)) out["max_points_reduced_to"] = max_points;
 
     json meas = json::array();

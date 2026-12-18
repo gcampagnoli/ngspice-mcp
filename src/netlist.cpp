@@ -117,8 +117,8 @@ bool has_control_block(const std::string& text) {
     return false;
 }
 
-std::string check_netlist(const std::string& text, const PathPolicy& policy, const fs::path& base_dir) {
-    if (policy.unsafe) return {};
+std::string check_netlist(const std::string& text, const PathPolicy& policy, const fs::path& base_dir,
+                          std::vector<fs::path>* outputs) {
     std::error_code ec;
     const fs::path base = fs::weakly_canonical(base_dir, ec);
 
@@ -144,13 +144,19 @@ std::string check_netlist(const std::string& text, const PathPolicy& policy, con
         }
         const auto ws = words(body);
         std::vector<std::string> paths; // file names on this line
-        if (in_control) {
+        std::vector<std::string> outs;  // the ones written
+        if (in_control && policy.unsafe) {
+            if (file_commands().count(w) && ws.size() > 1) outs.push_back(ws[1]);
+        } else if (in_control) {
             if (denied_commands().count(w))
                 return where + "the control command '" + w + "' is not allowed";
             for (const auto& t : ws)
                 if (lower(t).find("unixcom") != std::string::npos)
                     return where + "'unixcom' (shell commands from the command line) is not allowed";
-            if (file_commands().count(w) && ws.size() > 1) paths.push_back(ws[1]);
+            if (file_commands().count(w) && ws.size() > 1) {
+                paths.push_back(ws[1]);
+                outs.push_back(ws[1]);
+            }
             if (files_commands().count(w)) paths.insert(paths.end(), ws.begin() + 1, ws.end());
             if (w == "set" || w == "setcs")
                 for (const auto& t : ws)
@@ -162,10 +168,13 @@ std::string check_netlist(const std::string& text, const PathPolicy& policy, con
                 const auto after = gt == std::string::npos ? gt : body.find_first_not_of('>', gt);
                 if (after != std::string::npos) {
                     const auto target = words(body.substr(after));
-                    if (!target.empty()) paths.push_back(target[0]);
+                    if (!target.empty()) {
+                        paths.push_back(target[0]);
+                        outs.push_back(target[0]);
+                    }
                 }
             }
-        } else {
+        } else if (!policy.unsafe) {
             if (include_commands().count(w) && ws.size() > 1) paths.push_back(ws[1]);
             static const std::regex file_re(R"re(file\s*=\s*"?([^"\s]+))re", std::regex::icase);
             for (std::sregex_iterator it(body.begin(), body.end(), file_re), e; it != e; ++it)
@@ -181,6 +190,9 @@ std::string check_netlist(const std::string& text, const PathPolicy& policy, con
                 return where + "the path '" + t +
                        "' is outside the working directory and the allowed directories";
         }
+        if (outputs)
+            for (const auto& t : outs)
+                if (!t.empty() && t[0] != '~') outputs->push_back((t[0] == '/' ? fs::path(t) : base / t).lexically_normal());
     }
     return {};
 }

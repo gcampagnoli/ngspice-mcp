@@ -48,13 +48,12 @@ install(TARGETS ngspice-mcp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES README.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
 
 # Service definition for mcp-proxy-server: installed in its mcp-available.d, enabled with
-# "mcp-proxy-services enable ngspice". It runs the installed executable, and simulate_file
-# accepts the files the clients upload (proxy__upload).
+# "mcp-proxy-services enable ngspice". It runs the installed executable with
+# --proxy-config: simulate_file works on the proxy's shared folder (its upload_dir,
+# where proxy__upload puts the files), whatever that is configured to.
 option(NGSPICE_MCP_PROXY_SERVICE "Install the ngspice service of mcp-proxy-server" ON)
 set(NGSPICE_MCP_PROXY_CONFDIR "${CMAKE_INSTALL_FULL_SYSCONFDIR}/mcp-proxy-server" CACHE PATH
     "Configuration directory of mcp-proxy-server")
-set(NGSPICE_MCP_PROXY_UPLOAD_DIR "${CMAKE_INSTALL_FULL_LOCALSTATEDIR}/lib/mcp-proxy-server/uploads" CACHE PATH
-    "Upload directory of mcp-proxy-server (--root of the service)")
 if(NGSPICE_MCP_PROXY_SERVICE)
     set(NGSPICE_MCP_BINARY "${CMAKE_INSTALL_FULL_BINDIR}/ngspice-mcp")
     configure_file(etc/ngspice.json.in ${CMAKE_CURRENT_BINARY_DIR}/ngspice.json @ONLY)

@@ -23,9 +23,12 @@ struct PathPolicy {
 
 // Returns an empty string when the text is acceptable, the reason otherwise.
 // base_dir: the directory relative paths resolve against (where ngspice runs).
+// outputs, if given, receives the files the control commands write (write, wrdata,
+// redirections, ...), as absolute paths; it is filled with --allow-unsafe too.
 std::string check_netlist(const std::string& text,
                           const PathPolicy& policy,
-                          const std::filesystem::path& base_dir);
+                          const std::filesystem::path& base_dir,
+                          std::vector<std::filesystem::path>* outputs = nullptr);
 
 // True when the netlist has a .control (or .exec) block: ngspice then runs the analyses
 // that block asks for, instead of the dot analyses.
